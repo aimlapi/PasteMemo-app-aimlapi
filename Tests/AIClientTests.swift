@@ -39,6 +39,50 @@ struct AIClientTests {
         #expect(AIClient.endpointURL(baseURL: "not a url") == nil)
     }
 
+    // MARK: - Presets
+
+    @Test("AI/ML API preset fills its own host, a chat model, and sends no thinking knob")
+    func aimlapiPreset() {
+        let preset = AIProviderPreset.aimlapi
+        #expect(AIProviderPreset.allCases.contains(.aimlapi))
+        #expect(AIProviderPreset(rawValue: "aimlapi") == .aimlapi)
+        #expect(preset.baseURL == "https://api.aimlapi.com/v1")
+        #expect(preset.defaultModel == "openai/gpt-4.1-mini")
+        #expect(preset.defaultThinking == .auto)
+        #expect(AIClient.endpointURL(baseURL: preset.baseURL)?.absoluteString == "https://api.aimlapi.com/v1/chat/completions")
+    }
+
+    @Test("a client built from the AI/ML API preset sends the key only to api.aimlapi.com")
+    func aimlapiPresetRequest() async throws {
+        final class Box: @unchecked Sendable { var request: URLRequest? }
+        let box = Box()
+        let preset = AIProviderPreset.aimlapi
+        let cfg = AIClientConfig(baseURL: preset.baseURL, apiKey: "sk-test",
+                                 model: preset.defaultModel, timeout: 30, temperature: 0.2)
+        let client = AIClient(config: cfg, transport: FakeTransport(body: Self.okBody) { box.request = $0 })
+        _ = try await client.transform(prompt: "Translate to English", content: "你好")
+
+        let req = try #require(box.request)
+        #expect(req.url?.scheme == "https")
+        #expect(req.url?.host == "api.aimlapi.com")
+        #expect(req.url?.path == "/v1/chat/completions")
+        #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer sk-test")
+        let json = try #require(JSONSerialization.jsonObject(with: req.httpBody!) as? [String: Any])
+        #expect(json["model"] as? String == "openai/gpt-4.1-mini")
+        #expect(json["thinking"] == nil)
+        #expect(json["enable_thinking"] == nil)
+    }
+
+    @Test("other presets keep their Base URLs and never point at api.aimlapi.com")
+    func otherPresetsUnchanged() {
+        #expect(AIProviderPreset.openrouter.baseURL == "https://openrouter.ai/api/v1")
+        #expect(AIProviderPreset.openai.baseURL == "https://api.openai.com/v1")
+        #expect(AIProviderPreset.custom.baseURL == "")
+        for p in AIProviderPreset.allCases where p != .aimlapi {
+            #expect(!p.baseURL.contains("aimlapi"))
+        }
+    }
+
     // MARK: - Request
 
     @Test("request carries bearer key, model, temperature, both messages, no streaming")
